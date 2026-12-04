@@ -18,6 +18,9 @@ pub use metadata::{AgentMetadata, AgentMetadataReport, EffectivePresentation};
 pub struct HookAuthority {
     pub source: String,
     pub agent_label: String,
+    /// Observation fence, not a reporter sequence or an authorization token.
+    #[serde(skip, default = "new_authority_revision")]
+    pub revision: String,
     pub state: AgentState,
     pub message: Option<String>,
     #[serde(skip, default = "Instant::now")]
@@ -28,28 +31,38 @@ pub struct HookAuthority {
 #[cfg(unix)]
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct HandoffAgentState {
-    authority: HookAuthority,
-    sequence: Option<u64>,
+    authority: Option<HookAuthority>,
     acquisition_pending: bool,
+    sequences: HashMap<String, u64>,
+    detected_agent: Option<String>,
+    suppressed: HashMap<String, SuppressedFullLifecycleHookReport>,
+    stale_sessions: HashMap<String, Vec<StaleFullLifecycleHookSession>>,
+    authority_age: Option<Duration>,
+    suppressed_ages: HashMap<String, (Duration, Option<Duration>)>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+fn new_authority_revision() -> String {
+    TerminalId::alloc().to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct SuppressedFullLifecycleHookReport {
     agent_label: String,
     session_ref: Option<crate::agent_resume::AgentSessionRef>,
+    #[serde(skip, default = "Instant::now")]
     observed_at: Instant,
     reason: FullLifecycleHookSuppressionReason,
     replacement_session_ref: Option<crate::agent_resume::AgentSessionRef>,
     pending_replacement_report: Option<PendingFullLifecycleHookReport>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct PendingFullLifecycleHookReport {
     authority: HookAuthority,
     seq: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum FullLifecycleHookSuppressionReason {
     HookClear,
     ProcessExit,
@@ -61,7 +74,7 @@ enum FullLifecycleHookReportRoute {
     Ignore,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct StaleFullLifecycleHookSession {
     agent_label: String,
     session_ref: crate::agent_resume::AgentSessionRef,
@@ -231,26 +244,75 @@ impl TerminalState {
 
     #[cfg(unix)]
     pub(crate) fn handoff_agent_state(&self) -> Option<HandoffAgentState> {
-        if !self.live_full_lifecycle_hook_authority() {
+        if self.hook_authority.is_none()
+            && self.hook_report_sequences.is_empty()
+            && self.suppressed_full_lifecycle_hook_reports.is_empty()
+            && self.stale_full_lifecycle_hook_sessions.is_empty()
+        {
             return None;
         }
-        let authority = self.hook_authority.as_ref()?;
+        // One clock sample preserves equality and relative ordering between
+        // authority, suppression and pending reports across serialization.
+        let now = Instant::now();
         Some(HandoffAgentState {
-            authority: authority.clone(),
-            sequence: self.hook_report_sequences.get(&authority.source).copied(),
+            authority: self.hook_authority.clone(),
             acquisition_pending: self.agent_process_acquisition_pending,
+            sequences: self.hook_report_sequences.clone(),
+            detected_agent: self
+                .detected_agent
+                .map(crate::detect::agent_label)
+                .map(str::to_string),
+            suppressed: self.suppressed_full_lifecycle_hook_reports.clone(),
+            stale_sessions: self.stale_full_lifecycle_hook_sessions.clone(),
+            authority_age: self
+                .hook_authority
+                .as_ref()
+                .map(|authority| now.saturating_duration_since(authority.reported_at)),
+            suppressed_ages: self
+                .suppressed_full_lifecycle_hook_reports
+                .iter()
+                .map(|(source, report)| {
+                    (
+                        source.clone(),
+                        (
+                            now.saturating_duration_since(report.observed_at),
+                            report.pending_replacement_report.as_ref().map(|pending| {
+                                now.saturating_duration_since(pending.authority.reported_at)
+                            }),
+                        ),
+                    )
+                })
+                .collect(),
         })
     }
 
     #[cfg(unix)]
-    pub(crate) fn restore_handoff_agent_state(&mut self, snapshot: HandoffAgentState) {
-        if let Some(sequence) = snapshot.sequence {
-            self.hook_report_sequences
-                .insert(snapshot.authority.source.clone(), sequence);
+    pub(crate) fn restore_handoff_agent_state(&mut self, mut snapshot: HandoffAgentState) {
+        let now = Instant::now();
+        if let (Some(authority), Some(age)) = (&mut snapshot.authority, snapshot.authority_age) {
+            authority.reported_at = now.checked_sub(age).unwrap_or(now);
         }
-        self.detected_agent = crate::detect::parse_agent_label(&snapshot.authority.agent_label);
-        self.state = snapshot.authority.state;
-        self.hook_authority = Some(snapshot.authority);
+        for (source, (age, pending_age)) in snapshot.suppressed_ages {
+            if let Some(report) = snapshot.suppressed.get_mut(&source) {
+                report.observed_at = now.checked_sub(age).unwrap_or(now);
+                if let (Some(pending), Some(age)) =
+                    (&mut report.pending_replacement_report, pending_age)
+                {
+                    pending.authority.reported_at = now.checked_sub(age).unwrap_or(now);
+                }
+            }
+        }
+        self.hook_report_sequences.extend(snapshot.sequences);
+        self.suppressed_full_lifecycle_hook_reports = snapshot.suppressed;
+        self.stale_full_lifecycle_hook_sessions = snapshot.stale_sessions;
+        self.detected_agent = snapshot
+            .detected_agent
+            .as_deref()
+            .and_then(crate::detect::parse_agent_label);
+        if let Some(authority) = &snapshot.authority {
+            self.state = authority.state;
+        }
+        self.hook_authority = snapshot.authority;
         self.agent_process_acquisition_pending = snapshot.acquisition_pending;
     }
 
@@ -795,6 +857,7 @@ impl TerminalState {
         self.hook_authority = Some(HookAuthority {
             source,
             agent_label,
+            revision: new_authority_revision(),
             state,
             message,
             reported_at: now,
@@ -1049,6 +1112,7 @@ impl TerminalState {
                 authority: HookAuthority {
                     source: source.to_string(),
                     agent_label: agent_label.to_string(),
+                    revision: new_authority_revision(),
                     state,
                     message: message.map(str::to_string),
                     reported_at,
@@ -1746,7 +1810,51 @@ impl TerminalState {
         if let Some(seq) = seq {
             self.hook_report_sequences.insert(source.to_string(), seq);
         }
+        if let Some(authority) = self.hook_authority.as_mut() {
+            authority.revision = new_authority_revision();
+        }
         true
+    }
+
+    pub(crate) fn authority_last_sequence(&self) -> Option<u64> {
+        self.hook_authority
+            .as_ref()
+            .and_then(|authority| self.hook_report_sequences.get(&authority.source).copied())
+    }
+
+    /// One-time operator repair. Unlike a reporter release, this neither advances
+    /// its sequence nor installs suppression against its next valid report.
+    pub(crate) fn clear_hook_authority_if_revision(
+        &mut self,
+        expected: &str,
+    ) -> Option<TerminalStateMutation> {
+        let authority = self.hook_authority.as_ref()?;
+        if authority.revision != expected {
+            return None;
+        }
+        let now = Instant::now();
+        let previous_agent_label = self.effective_agent_label().map(str::to_string);
+        let previous_known_agent = self.effective_known_agent();
+        let previous_state = self.state;
+        let previous_presentation = self.effective_presentation_for_state_at(previous_state, now);
+        let previous_session = self.current_session_identity_for_persistence();
+        let authority = self.hook_authority.take()?;
+        self.forget_reported_resume_of(&authority.source, &authority.agent_label);
+        if self.persisted_agent_session_matches(&authority.source, &authority.agent_label) {
+            self.persisted_agent_session = None;
+        }
+        let current_session = self.current_session_identity_for_persistence();
+        Some(TerminalStateMutation {
+            effective_state_change: self.recompute_effective_state(
+                previous_agent_label,
+                previous_known_agent,
+                previous_state,
+                previous_presentation,
+                now,
+            ),
+            session_ref_changed: previous_session != current_session,
+            agent_released: false,
+        })
     }
 
     #[cfg(test)]

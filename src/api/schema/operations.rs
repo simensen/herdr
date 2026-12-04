@@ -196,6 +196,7 @@ mod tests {
             "pane.report_agent_session",
             "pane.report_metadata",
             "pane.clear_agent_authority",
+            "pane.clear_agent_authority_if",
             "pane.release_agent",
             "pane.close",
             "popup.close",

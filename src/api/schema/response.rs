@@ -278,6 +278,13 @@ pub enum ResponseResult {
         projection_revision: u64,
     },
     Ok {},
+    PaneAgentAuthority {
+        authority: super::panes::PaneAgentAuthorityInfo,
+    },
+    PaneAgentAuthorityCleared {
+        status: super::panes::AgentAuthorityClearStatus,
+        authority: super::panes::PaneAgentAuthorityInfo,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

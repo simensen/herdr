@@ -927,6 +927,44 @@ The response contains the same explain object printed by `herdr agent explain --
 
 Clients need a running server that supports `agent.explain`; after upgrading Herdr, restart or live-handoff the server before relying on this method.
 
+`pane.agent_authority` takes `{"pane_id":"w1:p1"}` and returns
+`{"type":"pane_agent_authority","authority":{...}}`. This metadata-only read
+works for custom agents too. It separates `effective_agent`, `detected_agent`
+and the effective `basis` (`hook`, `process` or `none`). It includes `server_id`,
+`terminal_id` and an optional `hook` with `source`, `agent`, opaque `revision`,
+`last_seq`, `report_age_ms` and the hook's optional session reference. It does
+not return screen/history text, hook messages or resume commands. Report age is
+an elapsed monotonic observation, not proof that the reporter is alive or stale;
+a custom label differing from process detection is not itself an invalid claim.
+
+For a one-time operator repair, `pane.clear_agent_authority_if` takes `pane_id`,
+the observed `server_id` and `terminal_id`, and the hook's `revision` as
+`expected_revision`. It atomically compares those fences on the server owner
+and returns `type: "pane_agent_authority_cleared"`, `status` (`applied`,
+`conflict` or `absent`), and current `authority` metadata. An identical accepted
+refresh or same-source reacquisition invalidates the old revision. A changed
+server/terminal conflicts; an already absent claim reports absent, not applied.
+This operation preserves reporter sequence high-waters and independently owned
+session state. It does not install persistent suppression: the next otherwise
+valid newer report can reassert authority. Do not supply a reporter `seq` to
+this method. The older reporter-sequenced `pane.clear_agent_authority` keeps its
+existing behavior; clients must not emulate the fenced operation with it when
+the new method is unsupported.
+
+`ping` capabilities and `herdr status` report `live_handoff: false` with
+`live_handoff_unavailable_reason` when supervisor ownership prevents safe
+handoff. The server checks again before changing listeners, clients or readers,
+including direct RPC requests. Linux systemd service membership refuses even
+without `NOTIFY_SOCKET`; established session/application scopes remain
+supported, while unknown membership refuses. Arbitrary custom supervisors
+inside a scope cannot all be detected. Platforms without a reliable ownership
+adapter refuse conservatively. MainPID transfer is not implemented. The updater
+does not turn a safety refusal into a stop/restart fallback. Do not use unsafe
+older servers' handoff to activate this guard. The private handoff manifest is
+version 2 to carry custom authority and released-source ordering; version-1 and
+version-2 exporter/importer pairs refuse rather than promise continuity they
+cannot preserve. Same-version standalone handoff remains supported.
+
 Errors look like this:
 
 ```json

@@ -1604,6 +1604,15 @@ impl AppState {
                 })
                 .into_iter()
                 .collect(),
+            AppEvent::HookAuthorityClearedIf {
+                pane_id,
+                expected_revision,
+            } => self
+                .update_terminal_state(pane_id, |terminal| {
+                    terminal.clear_hook_authority_if_revision(&expected_revision)
+                })
+                .into_iter()
+                .collect(),
             AppEvent::HookAgentReleased {
                 pane_id,
                 source,

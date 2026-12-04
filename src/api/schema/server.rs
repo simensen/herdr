@@ -41,6 +41,9 @@ pub struct ServerSshAgentRegisterParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ServerCapabilities {
     pub live_handoff: bool,
+    /// Present when handoff is blocked by runtime ownership/supervisor safety.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_handoff_unavailable_reason: Option<String>,
     #[serde(default)]
     pub detached_server_daemon: bool,
     /// Stable client-owned endpoint generation supported by this server.

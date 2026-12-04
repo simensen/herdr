@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 mod agent_view;
 mod agents;
+mod authority;
 mod env;
 mod integrations;
 mod layouts;
@@ -1225,6 +1226,12 @@ impl App {
             }
             Method::PaneClearAgentAuthority(params) => {
                 return self.handle_pane_clear_agent_authority(request.id, params);
+            }
+            Method::PaneAgentAuthority(params) => {
+                return self.handle_pane_agent_authority(request.id, params);
+            }
+            Method::PaneClearAgentAuthorityIf(params) => {
+                return self.handle_pane_clear_agent_authority_if(request.id, params);
             }
             Method::PaneReleaseAgent(params) => {
                 return self.handle_pane_release_agent(request.id, params);

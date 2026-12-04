@@ -3,6 +3,33 @@
 //! Centralizes OS-dependent behavior behind a clean boundary so core
 //! modules don't scatter `#[cfg]` branches through product logic.
 
+/// Stable prefix also recognized by the updater: safety refusals must never
+/// enter the legacy stop/restart recovery path.
+#[cfg(unix)]
+pub(crate) const LIVE_HANDOFF_REFUSED: &str = "live handoff safety refusal:";
+
+#[cfg(unix)]
+pub(crate) fn ensure_live_handoff_safe() -> std::io::Result<()> {
+    match live_handoff_unavailable_reason() {
+        Some(reason) => Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("{LIVE_HANDOFF_REFUSED} {reason}"),
+        )),
+        None => Ok(()),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn live_handoff_unavailable_reason() -> Option<String> {
+    // No reliable manager-membership adapter yet. PPID and notification
+    // environment alone cannot establish standalone ownership.
+    Some(if cfg!(unix) {
+        "standalone process ownership cannot be established on this platform".into()
+    } else {
+        "live handoff is not supported on this platform".into()
+    })
+}
+
 #[cfg(unix)]
 pub(crate) mod ssh_agent;
 

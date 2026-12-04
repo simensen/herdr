@@ -484,6 +484,46 @@ pub struct PaneClearAgentAuthorityParams {
     pub seq: Option<u64>,
 }
 
+/// Separate method so older servers cannot ignore the fence and clear anyway.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PaneClearAgentAuthorityIfParams {
+    pub pane_id: String,
+    pub server_id: String,
+    pub terminal_id: String,
+    pub expected_revision: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PaneAgentAuthorityInfo {
+    pub server_id: String,
+    pub terminal_id: String,
+    pub effective_agent: Option<String>,
+    pub detected_agent: Option<String>,
+    /// hook, process or none. Detection does not override a hook claim.
+    pub basis: String,
+    pub hook: Option<PaneHookAuthorityInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PaneHookAuthorityInfo {
+    pub source: String,
+    pub agent: String,
+    pub revision: String,
+    pub last_seq: Option<u64>,
+    /// Elapsed monotonic time in server_id's incarnation, not a liveness test.
+    pub report_age_ms: u64,
+    pub session: Option<AgentSessionInfo>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentAuthorityClearStatus {
+    Applied,
+    Conflict,
+    Absent,
+}
+
 crate::cli::projection::cli_params! {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
     pub struct PaneReleaseAgentParams => PaneReleaseProjection {

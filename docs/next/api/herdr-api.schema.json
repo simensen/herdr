@@ -2437,6 +2437,31 @@
           ],
           "type": "string"
         },
+        "PaneClearAgentAuthorityIfParams": {
+          "additionalProperties": false,
+          "description": "Separate method so older servers cannot ignore the fence and clear anyway.",
+          "properties": {
+            "expected_revision": {
+              "type": "string"
+            },
+            "pane_id": {
+              "type": "string"
+            },
+            "server_id": {
+              "type": "string"
+            },
+            "terminal_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "pane_id",
+            "server_id",
+            "terminal_id",
+            "expected_revision"
+          ],
+          "type": "object"
+        },
         "PaneClearAgentAuthorityParams": {
           "properties": {
             "pane_id": {
@@ -6312,6 +6337,38 @@
             "params"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "pane.agent_authority",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/PaneTarget"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "pane.clear_agent_authority_if",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/PaneClearAgentAuthorityIfParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -6540,6 +6597,14 @@
     },
     "success_response": {
       "$defs": {
+        "AgentAuthorityClearStatus": {
+          "enum": [
+            "applied",
+            "conflict",
+            "absent"
+          ],
+          "type": "string"
+        },
         "AgentInfo": {
           "properties": {
             "agent": {
@@ -7784,6 +7849,48 @@
           ],
           "type": "string"
         },
+        "PaneAgentAuthorityInfo": {
+          "properties": {
+            "basis": {
+              "description": "hook, process or none. Detection does not override a hook claim.",
+              "type": "string"
+            },
+            "detected_agent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "effective_agent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "hook": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/PaneHookAuthorityInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "server_id": {
+              "type": "string"
+            },
+            "terminal_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "server_id",
+            "terminal_id",
+            "basis"
+          ],
+          "type": "object"
+        },
         "PaneDirection": {
           "enum": [
             "left",
@@ -7862,6 +7969,50 @@
             "changed",
             "source_pane_id",
             "layout"
+          ],
+          "type": "object"
+        },
+        "PaneHookAuthorityInfo": {
+          "properties": {
+            "agent": {
+              "type": "string"
+            },
+            "last_seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "report_age_ms": {
+              "description": "Elapsed monotonic time in server_id's incarnation, not a liveness test.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "revision": {
+              "type": "string"
+            },
+            "session": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/AgentSessionInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "source",
+            "agent",
+            "revision",
+            "report_age_ms"
           ],
           "type": "object"
         },
@@ -10415,6 +10566,42 @@
                 "type"
               ],
               "type": "object"
+            },
+            {
+              "properties": {
+                "authority": {
+                  "$ref": "#/schemas/success_response/$defs/PaneAgentAuthorityInfo"
+                },
+                "type": {
+                  "const": "pane_agent_authority",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "authority"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "authority": {
+                  "$ref": "#/schemas/success_response/$defs/PaneAgentAuthorityInfo"
+                },
+                "status": {
+                  "$ref": "#/schemas/success_response/$defs/AgentAuthorityClearStatus"
+                },
+                "type": {
+                  "const": "pane_agent_authority_cleared",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "status",
+                "authority"
+              ],
+              "type": "object"
             }
           ]
         },
@@ -10440,6 +10627,13 @@
             },
             "live_handoff": {
               "type": "boolean"
+            },
+            "live_handoff_unavailable_reason": {
+              "description": "Present when handoff is blocked by runtime ownership/supervisor safety.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "ssh_agent_registration": {
               "default": false,

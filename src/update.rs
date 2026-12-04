@@ -847,10 +847,18 @@ fn update_requires_server_restart(
 
 #[cfg(not(windows))]
 fn server_supports_live_handoff(server: &crate::api::RuntimeStatus) -> bool {
+    server.capabilities.as_ref().is_some_and(|capabilities| {
+        capabilities.live_handoff && capabilities.live_handoff_unavailable_reason.is_none()
+    })
+}
+
+#[cfg(not(windows))]
+fn server_handoff_refusal(server: &crate::api::RuntimeStatus) -> Option<&str> {
     server
         .capabilities
-        .as_ref()
-        .is_some_and(|capabilities| capabilities.live_handoff)
+        .as_ref()?
+        .live_handoff_unavailable_reason
+        .as_deref()
 }
 
 #[cfg(not(windows))]
@@ -1195,7 +1203,11 @@ fn confirm_running_server_update_action(
 
     let handoff_unsupported_requiring_update: Vec<&RunningServerUpdatePlan> = plans
         .iter()
-        .filter(|plan| !server_supports_live_handoff(&plan.server) && plan.requires_server_restart)
+        .filter(|plan| {
+            !server_supports_live_handoff(&plan.server)
+                && server_handoff_refusal(&plan.server).is_none()
+                && plan.requires_server_restart
+        })
         .collect();
 
     let stop_unsupported = if handoff_unsupported_requiring_update.is_empty() {
@@ -1213,6 +1225,7 @@ fn confirm_running_server_update_action(
         let action = if server_supports_live_handoff(&plan.server) {
             RunningServerUpdateAction::LiveHandoff
         } else if !server_supports_live_handoff(&plan.server)
+            && server_handoff_refusal(&plan.server).is_none()
             && plan.requires_server_restart
             && stop_unsupported
         {
@@ -1323,10 +1336,12 @@ fn print_running_session_update_summary(
     eprintln!("running herdr targets:");
     for plan in plans {
         if options.live_handoff {
-            let capability = if server_supports_live_handoff(&plan.server) {
-                "handoff supported"
+            let capability = if let Some(reason) = server_handoff_refusal(&plan.server) {
+                format!("handoff refused: {reason}")
+            } else if server_supports_live_handoff(&plan.server) {
+                "handoff supported".to_string()
             } else {
-                "too old for handoff"
+                "too old for handoff".to_string()
             };
             eprintln!(
                 "  {}: server v{} ({})",
@@ -1451,6 +1466,12 @@ fn recover_failed_live_handoff_for_update(
         plan.target_noun(),
         plan.label()
     );
+
+    if error.contains(crate::platform::LIVE_HANDOFF_REFUSED) {
+        // A refusal is pre-effect, not an uncertain delivery or an old server.
+        // Never offer a destructive stop fallback for this safety decision.
+        return Ok(RunningServerUpdateOutcome::FailedHandoffOldServerKept);
+    }
 
     match classify_failed_live_handoff_state_at(plan.socket_path(), release) {
         FailedHandoffServerState::UpdatedServerRunning => {
@@ -3048,6 +3069,7 @@ mod tests {
             protocol: Some(2),
             capabilities: Some(crate::api::schema::ServerCapabilities {
                 live_handoff: true,
+                live_handoff_unavailable_reason: None,
                 detached_server_daemon: true,
                 endpoint_protocol_generation: Some(
                     crate::protocol::endpoint::ENDPOINT_PROTOCOL_GENERATION,
@@ -3123,6 +3145,7 @@ mod tests {
                 protocol: Some(76),
                 capabilities: Some(crate::api::schema::ServerCapabilities {
                     live_handoff: true,
+                    live_handoff_unavailable_reason: None,
                     detached_server_daemon: true,
                     endpoint_protocol_generation: Some(
                         crate::protocol::endpoint::ENDPOINT_PROTOCOL_GENERATION,
@@ -3146,6 +3169,51 @@ mod tests {
         assert_eq!(decisions.len(), 1);
         assert_eq!(decisions[0].action, RunningServerUpdateAction::None);
         assert!(decisions[0].plan.requires_server_restart);
+    }
+
+    #[test]
+    fn handoff_safety_refusal_never_prompts_or_stops_server() {
+        let release = fake_release("9.8.7", Some(77));
+        let plan = RunningServerUpdatePlan {
+            target: RunningUpdateTarget {
+                name: None,
+                label: "guard-test".into(),
+                stop_command: "must not stop".into(),
+                attach_command: None,
+                socket_path: PathBuf::from("/nonexistent/refused-handoff.sock"),
+                client_socket_path: PathBuf::from("/nonexistent/refused-client.sock"),
+                must_be_running: true,
+            },
+            requires_server_restart: true,
+            server: crate::api::RuntimeStatus {
+                version: Some("9.8.6".into()),
+                protocol: Some(76),
+                capabilities: Some(
+                    serde_json::from_value(serde_json::json!({
+                        "live_handoff": false,
+                        "live_handoff_unavailable_reason": "systemd service membership"
+                    }))
+                    .unwrap(),
+                ),
+            },
+        };
+        let decisions = confirm_running_server_update_action(
+            vec![plan.clone()],
+            &release,
+            SelfUpdateOptions { live_handoff: true },
+        )
+        .unwrap();
+        assert_eq!(decisions[0].action, RunningServerUpdateAction::None);
+        let outcome = recover_failed_live_handoff_for_update(
+            &plan,
+            &release,
+            "server live handoff failed: live handoff safety refusal: managed service",
+        )
+        .unwrap();
+        assert_eq!(
+            outcome,
+            RunningServerUpdateOutcome::FailedHandoffOldServerKept
+        );
     }
 
     #[test]
@@ -3382,6 +3450,7 @@ mod tests {
                 protocol: Some(76),
                 capabilities: Some(crate::api::schema::ServerCapabilities {
                     live_handoff: true,
+                    live_handoff_unavailable_reason: None,
                     detached_server_daemon: true,
                     endpoint_protocol_generation: Some(
                         crate::protocol::endpoint::ENDPOINT_PROTOCOL_GENERATION,

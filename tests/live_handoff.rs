@@ -51,6 +51,97 @@ fn unique_test_dir() -> PathBuf {
     PathBuf::from(format!("/tmp/hlh-{}-{n}", std::process::id()))
 }
 
+#[test]
+fn direct_handoff_safety_refusal_is_pre_effect() {
+    let _guard = test_lock();
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let api_socket = runtime_dir.join("herdr.sock");
+    let spawned = spawn_server_with_env(
+        &config_home,
+        &runtime_dir,
+        &api_socket,
+        &[("NOTIFY_SOCKET", "/nonexistent/test-supervisor-notify")],
+    );
+    wait_for_api(&api_socket, Duration::from_secs(10));
+    let ping = request(
+        &api_socket,
+        serde_json::json!({"id":"test:ping", "method":"ping", "params":{}}),
+    );
+    assert_eq!(ping["result"]["capabilities"]["live_handoff"], false);
+    assert!(
+        ping["result"]["capabilities"]["live_handoff_unavailable_reason"]
+            .as_str()
+            .is_some()
+    );
+    let created = request(
+        &api_socket,
+        serde_json::json!({
+            "id":"test:create", "method":"workspace.create", "params":{"cwd":"/tmp", "focus":true}
+        }),
+    );
+    assert_ok(created.clone());
+    let pane_id = created["result"]["root_pane"]["pane_id"].as_str().unwrap();
+    use std::os::unix::fs::MetadataExt;
+    let socket_inode = fs::metadata(&api_socket).unwrap().ino();
+    let mut client_stream = UnixStream::connect(runtime_dir.join("herdr-client.sock")).unwrap();
+    let (_, error) = client_shell_handshake(
+        &mut client_stream,
+        support::CURRENT_ENDPOINT_PROTOCOL_GENERATION,
+        80,
+        24,
+    )
+    .unwrap();
+    assert!(error.is_none());
+    let failed = request(
+        &api_socket,
+        serde_json::json!({
+            "id":"test:refused", "method":"server.live_handoff",
+            "params":{"import_exe":"/nonexistent/must-not-spawn"}
+        }),
+    );
+    assert!(
+        failed["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("live handoff safety refusal:"),
+        "{failed}"
+    );
+    assert_eq!(fs::metadata(&api_socket).unwrap().ino(), socket_inode);
+    assert_ok(request(
+        &api_socket,
+        serde_json::json!({
+            "id":"test:send", "method":"pane.send_input",
+            "params":{"pane_id":pane_id, "text":"echo safety-refusal-pane-alive", "keys":["Enter"]}
+        }),
+    ));
+    wait_for_output(&api_socket, pane_id, "safety-refusal-pane-alive");
+    assert!(!config_home
+        .join("herdr-dev")
+        .join(format!(
+            "herdr-handoff-{}.sock",
+            spawned.child.process_id().unwrap()
+        ))
+        .exists());
+    client_stream.set_nonblocking(true).unwrap();
+    let mut bytes = [0; 8192];
+    loop {
+        match client_stream.read(&mut bytes) {
+            Ok(0) => panic!("safety refusal disconnected existing client"),
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(error) => panic!("client read failed: {error}"),
+        }
+    }
+    let _ = request(
+        &api_socket,
+        serde_json::json!({"id":"test:stop", "method":"server.stop", "params":{}}),
+    );
+    drop(spawned);
+    cleanup_test_base(&base);
+}
+
 fn spawn_server(config_home: &Path, runtime_dir: &Path, api_socket: &Path) -> SpawnedHerdr {
     spawn_server_with_env(config_home, runtime_dir, api_socket, &[])
 }

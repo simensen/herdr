@@ -94,6 +94,36 @@ fn server_live_handoff_bypasses_protocol_guard() {
 }
 
 #[test]
+fn server_live_handoff_preserves_safety_refusal_without_fallback() {
+    let base = unique_test_dir();
+    fs::create_dir_all(&base).unwrap();
+    let socket_path = base.join("herdr.sock");
+    let listener = UnixListener::bind(&socket_path).unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(stream.try_clone().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["method"], "server.live_handoff");
+        writeln!(stream, "{}", serde_json::json!({
+            "id": request["id"],
+            "error": {"code": "internal_error", "message": "live handoff safety refusal: systemd service membership"}
+        })).unwrap();
+        stream.flush().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        thread::sleep(Duration::from_millis(200));
+        assert!(listener.accept().is_err(), "CLI must not send stop/restart");
+    });
+    let output = run_cli(&socket_path, &["server", "live-handoff"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("live handoff safety refusal:"));
+    server.join().unwrap();
+    cleanup_test_base(&base);
+}
+
+#[test]
 fn plugin_list_preserves_protocol_mismatch_envelope() {
     let base = unique_test_dir();
     fs::create_dir_all(&base).unwrap();

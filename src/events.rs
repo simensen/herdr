@@ -154,6 +154,11 @@ pub enum AppEvent {
         source: Option<String>,
         seq: Option<u64>,
     },
+    /// One-time operator clear; evaluated synchronously on the state owner.
+    HookAuthorityClearedIf {
+        pane_id: PaneId,
+        expected_revision: String,
+    },
     /// The current detected agent gracefully released this pane back to the shell.
     HookAgentReleased {
         pane_id: PaneId,

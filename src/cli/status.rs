@@ -160,6 +160,12 @@ fn print_server_status_body(server: &ServerRuntimeStatus, indent: &str) {
                 endpoint_compatibility_label(capabilities.as_ref())
             );
             println!("{indent}private_protocol: {}", protocol_label(*protocol));
+            if let Some(capabilities) = capabilities {
+                println!("{indent}live_handoff: {}", capabilities.live_handoff);
+                if let Some(reason) = &capabilities.live_handoff_unavailable_reason {
+                    println!("{indent}live_handoff_unavailable_reason: {reason}");
+                }
+            }
             println!(
                 "{indent}private_protocol_compatible: {}",
                 compatibility_label(*protocol)
@@ -276,6 +282,8 @@ struct ServerStatusJson {
 #[derive(Serialize)]
 struct ServerCapabilitiesJson {
     live_handoff: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    live_handoff_unavailable_reason: Option<String>,
     detached_server_daemon: bool,
     endpoint_protocol_generation: Option<u32>,
     surface_interest: bool,
@@ -322,6 +330,9 @@ fn server_status_json(server: &ServerRuntimeStatus) -> ServerStatusJson {
                 .as_ref()
                 .map(|capabilities| ServerCapabilitiesJson {
                     live_handoff: capabilities.live_handoff,
+                    live_handoff_unavailable_reason: capabilities
+                        .live_handoff_unavailable_reason
+                        .clone(),
                     detached_server_daemon: capabilities.detached_server_daemon,
                     endpoint_protocol_generation: capabilities.endpoint_protocol_generation,
                     surface_interest: capabilities.surface_interest,
@@ -420,6 +431,7 @@ mod tests {
             protocol: Some(crate::protocol::PROTOCOL_VERSION),
             capabilities: Some(crate::api::schema::ServerCapabilities {
                 live_handoff: true,
+                live_handoff_unavailable_reason: None,
                 detached_server_daemon: true,
                 endpoint_protocol_generation: endpoint_generation,
                 surface_interest: true,
@@ -434,6 +446,26 @@ mod tests {
         let server = running_server(Some("test"), None);
         let value = serde_json::to_value(server_status_json(&server)).unwrap();
         assert_eq!(value["capabilities"]["ssh_agent_registration"], false);
+    }
+
+    #[test]
+    fn status_exposes_handoff_safety_refusal() {
+        let mut server = running_server(Some("test"), None);
+        if let ServerRuntimeStatus::Running {
+            capabilities: Some(capabilities),
+            ..
+        } = &mut server
+        {
+            capabilities.live_handoff = false;
+            capabilities.live_handoff_unavailable_reason =
+                Some("systemd service membership".into());
+        }
+        let value = serde_json::to_value(server_status_json(&server)).unwrap();
+        assert_eq!(value["capabilities"]["live_handoff"], false);
+        assert_eq!(
+            value["capabilities"]["live_handoff_unavailable_reason"],
+            "systemd service membership"
+        );
     }
 
     #[test]

@@ -9,6 +9,101 @@ use std::{
 
 pub(super) const REMOTE_BRIDGE_CLOCK: libc::clockid_t = libc::CLOCK_BOOTTIME;
 
+pub(crate) fn live_handoff_unavailable_reason() -> Option<String> {
+    // Positive manager hints can refuse, but their absence never grants access.
+    for key in [
+        "NOTIFY_SOCKET",
+        "INVOCATION_ID",
+        "SUPERVISOR_ENABLED",
+        "S6_NOTIFYFD",
+        "UPSTART_JOB",
+    ] {
+        if std::env::var_os(key).is_some() {
+            return Some(format!(
+                "supervisor launch evidence: {key}; manager PID transfer is not supported"
+            ));
+        }
+    }
+    match std::fs::read_to_string("/proc/self/cgroup") {
+        Ok(cgroups) => classify_handoff_cgroups(&cgroups),
+        Err(error) => Some(format!("cannot establish process ownership: {error}")),
+    }
+}
+
+/// Cgroup v2 or systemd's v1 hierarchy is authoritative for supported Linux
+/// launch contexts. A login/application scope is not a service. user@UID.service
+/// is the user manager, not the server's service, provided a child scope exists.
+/// This does not detect arbitrary custom supervisors inside a login scope. A
+/// namespace root is unknown, since it can conceal an outer service cgroup.
+fn classify_handoff_cgroups(cgroups: &str) -> Option<String> {
+    let mut established = false;
+    for line in cgroups.lines() {
+        let Some((hierarchy, path)) = line.rsplit_once(':') else {
+            return Some("unrecognized cgroup membership".into());
+        };
+        if hierarchy != "0:" && !hierarchy.ends_with(":name=systemd") {
+            continue;
+        }
+        let components: Vec<_> = path.split('/').filter(|part| !part.is_empty()).collect();
+        for (index, component) in components.iter().enumerate() {
+            if component.ends_with(".service") {
+                let user_manager = component.starts_with("user@")
+                    && components[index + 1..]
+                        .iter()
+                        .any(|part| part.ends_with(".scope"));
+                if !user_manager {
+                    return Some(format!("systemd service membership ({component}); manager PID transfer is not supported"));
+                }
+            }
+        }
+        if components
+            .last()
+            .is_some_and(|part| part.ends_with(".scope"))
+        {
+            established = true;
+        } else {
+            return Some(format!("standalone ownership is unknown for cgroup {path}"));
+        }
+    }
+    (!established).then(|| "no supported process-manager membership evidence".into())
+}
+
+#[cfg(test)]
+mod handoff_ownership_tests {
+    use super::classify_handoff_cgroups;
+
+    #[test]
+    fn handoff_service_membership_refuses_without_notification_environment() {
+        for membership in [
+            "0::/system.slice/herdr.service\n",
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/herdr.service\n",
+            "1:name=systemd:/system.slice/herdr.service\n",
+            "0::/system.slice/supervisor.service/child.scope\n",
+        ] {
+            let reason = classify_handoff_cgroups(membership).expect("managed service");
+            assert!(reason.contains("service membership"), "{reason}");
+        }
+    }
+
+    #[test]
+    fn handoff_established_session_scopes_remain_supported() {
+        for membership in [
+            "0::/user.slice/user-1000.slice/session-2.scope\n",
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-terminal.scope\n",
+            "1:name=systemd:/user.slice/user-1000.slice/session-2.scope\n",
+        ] {
+            assert_eq!(classify_handoff_cgroups(membership), None, "{membership}");
+        }
+    }
+
+    #[test]
+    fn handoff_unknown_membership_fails_closed() {
+        for membership in ["", "broken", "0::/\n", "0::/custom/owner\n", "1:cpu:/\n"] {
+            assert!(classify_handoff_cgroups(membership).is_some());
+        }
+    }
+}
+
 use super::{
     read_limited_reader, ClipboardCommand, ClipboardImage, ForegroundJob, ForegroundProcess,
     LimitedRead, Signal,

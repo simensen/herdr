@@ -145,6 +145,8 @@ operations::define_operations! {
     PluginPaneOpen(PluginPaneOpenParams) => "plugin.pane.open", true, false;
     PluginPaneFocus(PluginPaneFocusParams) => "plugin.pane.focus", true, false;
     PluginPaneClose(PluginPaneCloseParams) => "plugin.pane.close", true, false;
+    PaneAgentAuthority(PaneTarget) => "pane.agent_authority", false, false;
+    PaneClearAgentAuthorityIf(PaneClearAgentAuthorityIfParams) => "pane.clear_agent_authority_if", true, false;
 }
 
 #[cfg(test)]
