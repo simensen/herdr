@@ -5,6 +5,7 @@ mod agents;
 mod authority;
 mod env;
 mod integrations;
+mod launch;
 mod layouts;
 mod panes;
 pub(crate) mod plugins;
@@ -190,6 +191,27 @@ impl App {
                     crate::api::schema::PluginCommandStatus::Failed
                 };
             }
+            return Vec::new();
+        }
+
+        if let AppEvent::AgentStartIntentReady {
+            id,
+            params,
+            receipt,
+            respond_to,
+        } = ev
+        {
+            self.handle_agent_start_intent_ready(id, params, *receipt, respond_to);
+            return Vec::new();
+        }
+
+        if let AppEvent::AgentStartAdmissionReady {
+            params,
+            receipt,
+            admission,
+        } = ev
+        {
+            self.handle_agent_start_admission_ready(params, *receipt, admission);
             return Vec::new();
         }
 
@@ -1150,6 +1172,13 @@ impl App {
                 return self.handle_agent_view_clear(request.id, params);
             }
             Method::AgentStart(params) => return self.handle_agent_start(request.id, params),
+            Method::AgentStartOnce(_) | Method::AgentStartReceipt(_) => {
+                return responses::encode_error(
+                    request.id,
+                    "invalid_request",
+                    "launch receipts are handled asynchronously by the app runtime",
+                );
+            }
             Method::AgentPrompt(_) => {
                 return responses::encode_error(
                     request.id,

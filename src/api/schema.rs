@@ -147,6 +147,8 @@ operations::define_operations! {
     PluginPaneClose(PluginPaneCloseParams) => "plugin.pane.close", true, false;
     PaneAgentAuthority(PaneTarget) => "pane.agent_authority", false, false;
     PaneClearAgentAuthorityIf(PaneClearAgentAuthorityIfParams) => "pane.clear_agent_authority_if", true, false;
+    AgentStartOnce(AgentStartOnceParams) => "agent.start_once", true, false;
+    AgentStartReceipt(AgentStartReceiptParams) => "agent.start_receipt", false, false;
 }
 
 #[cfg(test)]

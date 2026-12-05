@@ -234,6 +234,8 @@ pub(crate) enum Operation {
     Wait(AgentWaitParams),
     Prompt(AgentPromptParams),
     Start(AgentStartParams),
+    StartOnce(crate::api::schema::AgentStartOnceParams, bool),
+    StartReceipt(crate::api::schema::AgentStartReceiptParams),
     Attach(Attach),
     Explain(Explain),
 }
@@ -266,6 +268,15 @@ pub(crate) fn command() -> Command {
         .subcommand(leaf("start", AgentStartProjection::arguments(), "Start a supported interactive agent in an existing pane")
             .override_usage("herdr agent start <NAME> --kind <KIND> --pane <ID> [OPTIONS] [-- [AGENT_ARG]...]")
             .after_help("The pane must be at its interactive shell prompt. Success means the expected agent was detected in the same terminal and is ready for input.\n\nnext: herdr agent prompt <TARGET> <TEXT> --wait"))
+        .subcommand(leaf("start-once", AgentStartProjection::arguments(), "Submit one launch attempt; submission evidence only")
+            .arg(clap::Arg::new("attempt-id").long("attempt-id").required(true))
+            .arg(clap::Arg::new("ledger-id").long("ledger-id").required(true))
+            .arg(clap::Arg::new("terminal-id").long("terminal-id").required(true))
+            .arg(clap::Arg::new("wait").long("wait").action(clap::ArgAction::SetTrue))
+            .after_help("Discover ledger-id with agent start-receipt. Persist that identity and your attempt-id before submission. Never fall back to start or generate another ID after uncertainty. --wait retains the receipt even if later observation fails."))
+        .subcommand(leaf("start-receipt", Vec::new(), "Discover the receipt ledger or look up an original attempt without sending")
+            .arg(clap::Arg::new("attempt-id").long("attempt-id").requires("ledger-id"))
+            .arg(clap::Arg::new("ledger-id").long("ledger-id")))
         .subcommand(leaf("attach", AttachProjection::arguments(), "Attach directly to an agent terminal")
             .override_usage("herdr agent attach <TARGET> [OPTIONS]"))
         .subcommand(leaf("explain", ExplainProjection::arguments(), "Explain agent detection state")
@@ -296,6 +307,28 @@ pub(crate) fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError
             Operation::Prompt(params)
         }
         "start" => Operation::Start(AgentStartProjection::from_matches(matches)?),
+        "start-once" => Operation::StartOnce(
+            crate::api::schema::AgentStartOnceParams {
+                ledger_id: matches
+                    .get_one::<String>("ledger-id")
+                    .cloned()
+                    .unwrap_or_default(),
+                attempt_id: matches
+                    .get_one::<String>("attempt-id")
+                    .cloned()
+                    .unwrap_or_default(),
+                terminal_id: matches
+                    .get_one::<String>("terminal-id")
+                    .cloned()
+                    .unwrap_or_default(),
+                start: AgentStartProjection::from_matches(matches)?,
+            },
+            matches.get_flag("wait"),
+        ),
+        "start-receipt" => Operation::StartReceipt(crate::api::schema::AgentStartReceiptParams {
+            ledger_id: matches.get_one::<String>("ledger-id").cloned(),
+            attempt_id: matches.get_one::<String>("attempt-id").cloned(),
+        }),
         "attach" => Operation::Attach(AttachProjection::from_matches(matches)?),
         "explain" => Operation::Explain(ExplainProjection::from_matches(matches)?),
         _ => return Err(ParseError::Usage(format!("unknown agent command: {name}"))),

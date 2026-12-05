@@ -219,19 +219,28 @@ impl App {
             .get_mut(&terminal_id)
             .ok_or_else(|| AgentStartError::TargetUnavailable(params.pane_id.clone()))?;
         terminal.begin_managed_agent(name.clone(), kind, now, AGENT_START_SETTLE_DELAY, timeout);
+        // All fallible App lookups precede enqueue. Callers of the send-once
+        // protocol may certify zero admission only when this function rejects.
+        let agent = self
+            .agent_info(ws_idx, pane_id)
+            .ok_or(AgentStartError::TargetUnavailable(params.pane_id))?;
         if let Err(err) = runtime.try_send_bytes(Bytes::from(bytes)) {
-            terminal.clear_agent_name();
+            if let Some(terminal) = self.state.terminals.get_mut(&terminal_id) {
+                terminal.clear_agent_name();
+            }
             return Err(AgentStartError::InputFailed(err.to_string()));
         }
         if let Some(session) = persisted_agent_session {
-            terminal.set_managed_agent_launch_session(session);
+            if let Some(terminal) = self.state.terminals.get_mut(&terminal_id) {
+                terminal.set_managed_agent_launch_session(session);
+            }
         }
         self.state.mark_session_dirty();
         self.schedule_session_save();
 
-        let agent = self
-            .agent_info(ws_idx, pane_id)
-            .ok_or(AgentStartError::TargetUnavailable(params.pane_id))?;
+        // Preserve the ordinary response's launch-session projection, without
+        // turning an already-admitted queue into a zero-admission error.
+        let agent = self.agent_info(ws_idx, pane_id).unwrap_or(agent);
         Ok((agent, argv))
     }
 

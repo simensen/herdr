@@ -5,6 +5,7 @@
 //! Installed plugins are persisted separately at `plugins.json`.
 
 mod io;
+pub(crate) mod launch_receipts;
 pub mod plugin_registry;
 mod restore;
 mod snapshot;

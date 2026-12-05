@@ -101,6 +101,15 @@ pub enum ResponseResult {
         agent: AgentInfo,
         argv: Vec<String>,
     },
+    AgentStartReceipt {
+        ledger_id: String,
+        /// Missing means unknown, never permission to resend a prior attempt.
+        receipt: Option<super::agents::AgentStartReceipt>,
+        /// Submission evidence only; no shell witness or native establishment.
+        evidence: String,
+        /// A storage error can coexist with an admitted queue. The receipt is retained.
+        persistence_error: Option<String>,
+    },
     AgentPrompted {
         agent: AgentInfo,
     },

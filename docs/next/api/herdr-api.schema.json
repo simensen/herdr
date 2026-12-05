@@ -1338,6 +1338,32 @@
           ],
           "type": "object"
         },
+        "AgentStartOnceParams": {
+          "additionalProperties": false,
+          "description": "Opt-in send-once submission. Obtain ledger_id through agent.start_receipt first.\nNeither a receipt nor a successful queue admission proves execution/readiness.",
+          "properties": {
+            "attempt_id": {
+              "type": "string"
+            },
+            "ledger_id": {
+              "type": "string"
+            },
+            "start": {
+              "$ref": "#/schemas/request/$defs/AgentStartParams"
+            },
+            "terminal_id": {
+              "description": "Exact terminal identity, not a reusable pane position or managed name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "ledger_id",
+            "attempt_id",
+            "terminal_id",
+            "start"
+          ],
+          "type": "object"
+        },
         "AgentStartParams": {
           "properties": {
             "args": {
@@ -1370,6 +1396,27 @@
             "kind",
             "pane_id"
           ],
+          "type": "object"
+        },
+        "AgentStartReceiptParams": {
+          "additionalProperties": false,
+          "properties": {
+            "attempt_id": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ledger_id": {
+              "default": null,
+              "description": "Omit both fields to discover this ledger. A changed ledger cannot recover an old attempt.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
           "type": "object"
         },
         "AgentStatus": {
@@ -6369,6 +6416,38 @@
             "params"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "agent.start_once",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AgentStartOnceParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "agent.start_receipt",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AgentStartReceiptParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -6830,6 +6909,106 @@
             "path"
           ],
           "type": "string"
+        },
+        "AgentStartBinding": {
+          "properties": {
+            "placement_digest": {
+              "description": "Hash of workspace identity and observed cwd; no raw cwd or argv is retained.",
+              "type": "string"
+            },
+            "runtime_instance": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "server_instance": {
+              "type": "string"
+            },
+            "shell_pid": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "shell_start_token": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "terminal_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "terminal_id",
+            "server_instance",
+            "runtime_instance",
+            "placement_digest"
+          ],
+          "type": "object"
+        },
+        "AgentStartReceipt": {
+          "properties": {
+            "attempt_id": {
+              "type": "string"
+            },
+            "binding": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/AgentStartBinding"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "parameter_digest": {
+              "type": "string"
+            },
+            "refusal_code": {
+              "description": "Present only for a positively proven zero-admission refusal.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "revision": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "submission": {
+              "$ref": "#/schemas/success_response/$defs/AgentStartSubmission"
+            }
+          },
+          "required": [
+            "attempt_id",
+            "parameter_digest",
+            "revision",
+            "submission"
+          ],
+          "type": "object"
+        },
+        "AgentStartSubmission": {
+          "oneOf": [
+            {
+              "enum": [
+                "queue_admitted",
+                "rejected_before_enqueue"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "intent_durable",
+              "description": "A replay fence only. A crash may have occurred before OR after enqueue.",
+              "type": "string"
+            }
+          ]
         },
         "AgentStatus": {
           "enum": [
@@ -9624,6 +9803,45 @@
                 "type",
                 "agent",
                 "argv"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "evidence": {
+                  "description": "Submission evidence only; no shell witness or native establishment.",
+                  "type": "string"
+                },
+                "ledger_id": {
+                  "type": "string"
+                },
+                "persistence_error": {
+                  "description": "A storage error can coexist with an admitted queue. The receipt is retained.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "receipt": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/schemas/success_response/$defs/AgentStartReceipt"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Missing means unknown, never permission to resend a prior attempt."
+                },
+                "type": {
+                  "const": "agent_start_receipt",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "ledger_id",
+                "evidence"
               ],
               "type": "object"
             },

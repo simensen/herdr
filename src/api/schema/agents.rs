@@ -196,6 +196,59 @@ cli_params! {
     }
 }
 
+/// Opt-in send-once submission. Obtain ledger_id through agent.start_receipt first.
+/// Neither a receipt nor a successful queue admission proves execution/readiness.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentStartOnceParams {
+    pub ledger_id: String,
+    pub attempt_id: String,
+    /// Exact terminal identity, not a reusable pane position or managed name.
+    pub terminal_id: String,
+    pub start: AgentStartParams,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct AgentStartReceiptParams {
+    /// Omit both fields to discover this ledger. A changed ledger cannot recover an old attempt.
+    #[serde(default)]
+    pub ledger_id: Option<String>,
+    #[serde(default)]
+    pub attempt_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentStartBinding {
+    pub terminal_id: String,
+    pub server_instance: String,
+    pub runtime_instance: u64,
+    pub shell_pid: Option<u32>,
+    pub shell_start_token: Option<u64>,
+    /// Hash of workspace identity and observed cwd; no raw cwd or argv is retained.
+    pub placement_digest: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentStartSubmission {
+    /// A replay fence only. A crash may have occurred before OR after enqueue.
+    IntentDurable,
+    QueueAdmitted,
+    RejectedBeforeEnqueue,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentStartReceipt {
+    pub attempt_id: String,
+    pub parameter_digest: String,
+    pub binding: Option<AgentStartBinding>,
+    pub revision: u64,
+    pub submission: AgentStartSubmission,
+    /// Present only for a positively proven zero-admission refusal.
+    pub refusal_code: Option<String>,
+}
+
 cli_params! {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
     pub struct AgentPromptParams => AgentPromptProjection {

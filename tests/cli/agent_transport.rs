@@ -1,6 +1,94 @@
 use super::harness::*;
 
 #[test]
+fn launch_cli_preserves_receipt_after_wait_failure_and_never_falls_back_or_retries() {
+    for mode in ["mismatch", "lost_reply", "unsupported"] {
+        let base = unique_test_dir();
+        fs::create_dir_all(&base).unwrap();
+        let socket_path = base.join("herdr.sock");
+        let listener = UnixListener::bind(&socket_path).unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, line) = accept_fake_cli_operation(&listener);
+            let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["method"], "agent.start_once");
+            assert_eq!(
+                request["params"]["attempt_id"],
+                "original-operation/launch/7"
+            );
+            assert_eq!(request["params"]["ledger_id"], "ledger-exact");
+            assert_eq!(request["params"]["terminal_id"], "term-exact");
+            if mode == "lost_reply" {
+                drop(stream); // may have admitted; no retry and no legacy start
+            } else if mode == "unsupported" {
+                writeln!(stream, "{}", serde_json::json!({"id":request["id"],"error":{"code":"unknown_method","message":"old server"}})).unwrap();
+            } else {
+                writeln!(stream, "{}", serde_json::json!({
+                    "id":request["id"], "result": {"type":"agent_start_receipt", "ledger_id":"ledger-exact", "evidence":"submission_only",
+                    "receipt":{"attempt_id":"original-operation/launch/7", "submission":"queue_admitted", "revision":9, "binding":{"terminal_id":"term-exact"}}, "persistence_error":null}
+                })).unwrap();
+                stream.flush().unwrap();
+                let (mut observe, line) = accept_fake_cli_operation(&listener);
+                let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(request["method"], "agent.get");
+                writeln!(observe, "{}", serde_json::json!({"id":request["id"],"result":{"agent":{"terminal_id":"term-exact","name":"reviewer","agent":"opencode"}}})).unwrap();
+            }
+            listener
+        });
+        let output = run_cli(
+            &socket_path,
+            &[
+                "agent",
+                "start-once",
+                "reviewer",
+                "--kind",
+                "claude",
+                "--pane",
+                "w1:p1",
+                "--ledger-id",
+                "ledger-exact",
+                "--attempt-id",
+                "original-operation/launch/7",
+                "--terminal-id",
+                "term-exact",
+                "--wait",
+            ],
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{mode}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let value: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+        match mode {
+            "mismatch" => {
+                assert_eq!(value["error"]["code"], "agent_kind_mismatch");
+                assert_eq!(value["result"]["receipt"]["submission"], "queue_admitted");
+                assert_eq!(value["result"]["receipt"]["revision"], 9);
+                assert_eq!(
+                    value["result"]["receipt"]["attempt_id"],
+                    "original-operation/launch/7"
+                );
+            }
+            "lost_reply" => {
+                assert_eq!(value["error"]["code"], "launch_delivery_unknown");
+                assert_eq!(value["attempt_id"], "original-operation/launch/7");
+                assert_eq!(value["ledger_id"], "ledger-exact");
+            }
+            _ => assert_eq!(value["error"]["code"], "unknown_method"),
+        }
+        let listener = server.join().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        assert!(
+            matches!(listener.accept(), Err(err) if err.kind() == std::io::ErrorKind::WouldBlock),
+            "unexpected retry/fallback after {mode}"
+        );
+        drop(listener);
+        cleanup_test_base(&base);
+    }
+}
+
+#[test]
 fn agent_start_waits_through_unknown_then_rejects_blocked() {
     let base = unique_test_dir();
     fs::create_dir_all(&base).unwrap();

@@ -4862,6 +4862,121 @@ fn changed_git_refresh_requests_headless_render() {
 }
 
 #[tokio::test]
+async fn launch_receipt_continuation_does_not_admit_after_shutdown() {
+    use crate::api::schema::{AgentStartOnceParams, AgentStartParams, Method, Request};
+    for (stage, stop) in ["intent", "admission"].into_iter().flat_map(|stage| {
+        [
+            "running",
+            "quitting",
+            "shutting_down",
+            "host_shutdown",
+            "handoff",
+            "app_quit",
+        ]
+        .map(|stop| (stage, stop))
+    }) {
+        let mut server = test_headless_server();
+        server.host_shutdown_probe = || false;
+        let root = server.client_socket_path.parent().unwrap().to_path_buf();
+        server.app.launch_receipts =
+            crate::persist::launch_receipts::LaunchReceiptStore::new(root.join("receipts"));
+        let (ledger_id, _) = server.app.launch_receipts.lookup(None, None).unwrap();
+        server.app.state.workspaces = vec![crate::workspace::Workspace::test_new("launch")];
+        server.app.state.ensure_test_terminals();
+        let pane_id = server.app.state.workspaces[0].tabs[0].root_pane;
+        let terminal_id = server.app.state.workspaces[0]
+            .terminal_id(pane_id)
+            .unwrap()
+            .clone();
+        let (runtime, mut writes) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
+        server
+            .app
+            .terminal_runtimes
+            .insert(terminal_id.clone(), runtime);
+        let params = AgentStartOnceParams {
+            ledger_id,
+            attempt_id: "original/operation/launch".into(),
+            terminal_id: terminal_id.to_string(),
+            start: AgentStartParams {
+                name: "reviewer".into(),
+                kind: "claude".into(),
+                pane_id: server.app.public_pane_id(0, pane_id).unwrap(),
+                args: vec!["fake-channel-only".into()],
+                timeout_ms: None,
+            },
+        };
+        let (respond_to, response_rx) = std::sync::mpsc::channel();
+        server.handle_api_request_with_shutdown_check(api::ApiRequestMessage {
+            request: Request {
+                id: "launch".into(),
+                method: Method::AgentStartOnce(params.clone()),
+            },
+            respond_to,
+            response_write_complete: None,
+        });
+        let mut event = tokio::time::timeout(Duration::from_secs(5), server.app.event_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if stage == "admission" {
+            server.handle_internal_event_with_forwarding(event);
+            event = tokio::time::timeout(Duration::from_secs(5), server.app.event_rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        match stop {
+            "quitting" => server.should_quit.store(true, Ordering::Release),
+            "shutting_down" => server.shutting_down = true,
+            "handoff" => server.handoff_in_progress = true,
+            "app_quit" => server.app.state.should_quit = true,
+            "host_shutdown" => server
+                .host_shutdown_requested
+                .store(true, Ordering::Release),
+            _ => {}
+        }
+        server.handle_internal_event_with_forwarding(event);
+        if stop == "running" {
+            if stage == "intent" {
+                let event =
+                    tokio::time::timeout(Duration::from_secs(5), server.app.event_rx.recv())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                server.handle_internal_event_with_forwarding(event);
+            }
+            let response: serde_json::Value =
+                serde_json::from_str(&response_rx.recv_timeout(Duration::from_secs(5)).unwrap())
+                    .unwrap();
+            assert_eq!(
+                response["result"]["receipt"]["submission"],
+                "queue_admitted"
+            );
+            assert_eq!(
+                writes.try_recv().unwrap().as_ref(),
+                b"claude fake-channel-only\r"
+            );
+        } else {
+            assert!(writes.try_recv().is_err(), "no admission after {stop}");
+            let receipt = server
+                .app
+                .launch_receipts
+                .lookup(Some(&params.ledger_id), Some(&params.attempt_id))
+                .unwrap()
+                .1
+                .unwrap();
+            assert_eq!(
+                receipt.submission,
+                api::schema::AgentStartSubmission::IntentDurable
+            );
+        }
+        assert!(writes.try_recv().is_err());
+        shutdown_test_runtimes(&mut server);
+        let _ = fs::remove_dir_all(root);
+    }
+}
+
+#[tokio::test]
 async fn host_shutdown_preserves_panes_from_queued_and_selected_death_events() {
     let mut server = test_headless_server();
     let workspace = crate::workspace::Workspace::test_new("host-shutdown");

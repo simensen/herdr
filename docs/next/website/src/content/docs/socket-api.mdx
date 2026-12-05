@@ -977,6 +977,82 @@ Errors look like this:
 }
 ```
 
+## Send-once launch receipts
+
+`agent.start_once` and `agent.start_receipt` are an optional protocol, separate
+from legacy `agent.start`. They provide **submission evidence only**. They do not
+promise shell readiness, consumption, execution or native-session establishment.
+Unsupported methods must not trigger a fallback to the legacy start path.
+
+Call `agent.start_receipt` with empty params to discover `ledger_id`. This first
+negotiation may initialize the private receipt ledger; subsequent attempt lookup
+is read-only. Persist that identity and a globally namespaced original-operation /
+phase / attempt key before submitting. The submit params are:
+
+```json
+{
+  "ledger_id": "previously-discovered-ledger",
+  "attempt_id": "component/operation/phase/attempt",
+  "terminal_id": "exact-terminal-id",
+  "start": {"name": "reviewer", "kind": "claude", "pane_id": "w1:p1", "args": []}
+}
+```
+
+Herdr binds immutable parameters and the selected terminal/runtime, server
+incarnation, sampled shell PID/start token and placement digest. It synchronizes
+intent before ordinary queue admission and revalidates the binding after the
+storage wait. PID/start does not detect same-PID exec; no Bash witness or stronger
+shell-input guarantee is provided. Existing launch checks and permissions remain.
+
+The response `type` is `agent_start_receipt`, with `ledger_id`, `receipt`,
+`evidence: "submission_only"` and nullable `persistence_error`. A receipt includes
+the attempt, immutable digest, binding, monotonic revision and one submission fact:
+
+- `intent_durable`: replay fence only. A crash may have occurred before **or**
+  after enqueue; no automatic resend is permitted.
+- `queue_admitted`: ordinary input queue accepted the command. It can still fail
+  or run later, independently of managed-name cleanup and CLI observation.
+- `rejected_before_enqueue`: positive zero-admission evidence for this attempt,
+  with `refusal_code`. It does not undo an already-created tab or pane.
+
+Duplicate submissions return the original record without enqueueing. Changed
+parameters/target under the same key conflict. Recover a lost reply using
+`agent.start_receipt` with the **original** `ledger_id` and `attempt_id`; missing
+records, unavailable/corrupt storage or a changed ledger are not permission to
+resend or switch targets. A progress-save failure may return a known live queue
+fact with `persistence_error`, while later lookup retains only the durable intent.
+Neither a successful lookup nor a CLI exit code upgrades those facts.
+
+The ledger is separate from optional session autosave, under the selected session
+data directory's `launch-receipts/`. Ledger format 2 binds its stable file lock's
+OS identity and ledger ID. Existing operations never recreate a missing lock or
+ledger. Lock ID reads use the owning read/write handle while it remains locked;
+a separate pathname handle only checks file identity. It uses private files,
+checksum validation, file sync, atomic replacement and the platform's directory
+sync. Receipts have no automatic expiry, and contain no raw argv or runnable
+payload. No work resumes from them after restart.
+
+After durable intent, an off-App worker reacquires and validates the original
+ledger, exact intent and lock incarnation. It retains that lock through the App's
+one-shot admission decision and progress save. The App revalidates the exact live
+target and shutdown state after this storage wait; it never waits on the worker's
+lock. Dropped events/channels retire the handshake without later dispatch.
+Original intent alone remains unknown and cannot authorize resend.
+
+Participating store operations serialize at locked validation. Arbitrary external
+unlink, truncation or replacement **after** that checkpoint can still race queue
+admission. Known live queue evidence survives a failed progress save; unavailable
+lookup remains unknown/no-resend. This is not filesystem/PTY atomicity. Guarantees
+assume ordinary durable-filesystem semantics, not hostile same-user edits,
+filesystem rollback or deliberately discarded original ledger/attempt identity.
+
+CLI equivalents are `herdr agent start-receipt [--ledger-id ID --attempt-id KEY]`
+and `herdr agent start-once NAME --kind KIND --pane PANE --terminal-id TERMINAL
+--ledger-id ID --attempt-id KEY [--wait] [-- AGENT_ARG...]`. Without `--wait`, a
+zero exit reports queue admission only. `--wait` adds normal observation and keeps
+the receipt in the output even if observation fails; it never resubmits the launch.
+Legacy commands and frozen endpoint codecs retain their existing behavior.
+
 ## Protocol stability
 
 The client-rendered Herdr UI uses a stable endpoint generation for local and SSH

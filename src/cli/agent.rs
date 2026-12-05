@@ -59,6 +59,11 @@ pub(super) fn run_agent_command(args: &[String]) -> std::io::Result<i32> {
         Operation::Wait(params) => agent_wait(params),
         Operation::Prompt(params) => agent_prompt(params),
         Operation::Start(params) => agent_start(params),
+        Operation::StartOnce(params, wait) => agent_start_once(params, wait),
+        Operation::StartReceipt(params) => super::print_response(&super::send_request(&Request {
+            id: "cli:agent:start-receipt".into(),
+            method: Method::AgentStartReceipt(params),
+        })?),
         Operation::Attach(params) => agent_attach(params),
         Operation::Explain(params) => agent_explain(params),
     }
@@ -248,6 +253,61 @@ fn matched_rule_region_preview<'a>(
         .find(|rule| rule["id"].as_str() == Some(rule_id))?["evidence"]["region_preview"]
         .as_str()
         .filter(|preview| !preview.is_empty())
+}
+
+fn agent_start_once(
+    params: crate::api::schema::AgentStartOnceParams,
+    wait: bool,
+) -> std::io::Result<i32> {
+    let id = "cli:agent:start-once";
+    // Exactly one submission call, with no busy retry or legacy fallback.
+    let mut response = match super::send_request(&Request {
+        id: id.into(),
+        method: Method::AgentStartOnce(params.clone()),
+    }) {
+        Ok(response) => response,
+        Err(err) => {
+            let mut error = cli_agent_error(
+                id,
+                "launch_delivery_unknown",
+                format!("{err}; query this original attempt; do not resend"),
+            );
+            error["ledger_id"] = params.ledger_id.into();
+            error["attempt_id"] = params.attempt_id.into();
+            return super::print_response(&error);
+        }
+    };
+    let submission = response["result"]["receipt"]["submission"].as_str();
+    if !wait || submission != Some("queue_admitted") {
+        let status = super::print_response(&response)?;
+        return Ok(if status == 0 && submission != Some("queue_admitted") {
+            1
+        } else {
+            status
+        });
+    }
+    let expected_kind = crate::detect::parse_agent_label(&params.start.kind)
+        .map(crate::detect::agent_label)
+        .unwrap_or(&params.start.kind);
+    let observation = wait_for_named_agent(
+        &params.start.name,
+        &params.start.pane_id,
+        Duration::from_millis(params.start.timeout_ms.unwrap_or(30_000)),
+        expected_kind,
+        &params.terminal_id,
+    );
+    match observation {
+        Ok(Ok(agent)) => response["observation"] = serde_json::json!({"agent": agent}),
+        Ok(Err(error)) => {
+            // An observation failure cannot replace or downgrade the submission receipt.
+            response["error"] = error["error"].clone();
+        }
+        Err(err) => {
+            response["error"] =
+                serde_json::json!({"code":"launch_observation_failed", "message":err.to_string()})
+        }
+    }
+    super::print_response(&response)
 }
 
 fn agent_start(params: AgentStartParams) -> std::io::Result<i32> {

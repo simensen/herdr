@@ -178,6 +178,7 @@ mod tests {
             "agent.view.clear",
             "agent.focus",
             "agent.start",
+            "agent.start_once",
             "agent.prompt",
             "agent.send_keys",
             "pane.split",

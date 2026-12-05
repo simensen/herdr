@@ -3900,6 +3900,10 @@ impl PaneRuntime {
         Self::test_with_channel_and_scrollback_bytes(cols, rows, 0, &[], 4)
     }
 
+    pub(crate) fn test_set_cwd(&self, cwd: std::path::PathBuf) {
+        *self.reported_cwd.lock().unwrap() = Some(cwd);
+    }
+
     #[cfg(unix)]
     pub(crate) fn test_with_actor(actor: PtyIoActorHandle) -> Self {
         let (mut runtime, _) = Self::test_with_channel(80, 24);

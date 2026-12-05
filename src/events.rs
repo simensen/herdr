@@ -76,6 +76,20 @@ pub(crate) struct WorktreeReadData {
 /// An event from a background task to the main loop.
 #[derive(Debug)]
 pub enum AppEvent {
+    /// A launch intent has reached durable storage, but has not been enqueued.
+    AgentStartIntentReady {
+        id: String,
+        params: crate::api::schema::AgentStartOnceParams,
+        receipt: Box<crate::api::schema::AgentStartReceipt>,
+        respond_to: std::sync::mpsc::Sender<String>,
+    },
+    /// The receipt worker retains its validated store lock until this one-shot
+    /// admission is decided or dropped. No disk work runs on the App loop.
+    AgentStartAdmissionReady {
+        params: crate::api::schema::AgentStartOnceParams,
+        receipt: Box<crate::api::schema::AgentStartReceipt>,
+        admission: crate::persist::launch_receipts::LaunchAdmission,
+    },
     /// A pane's child process exited.
     PaneDied {
         pane_id: PaneId,

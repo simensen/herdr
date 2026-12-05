@@ -302,6 +302,18 @@ impl HeadlessServer {
         if self.host_shutdown_requested() {
             return false;
         }
+        if matches!(
+            &ev,
+            AppEvent::AgentStartIntentReady { .. } | AppEvent::AgentStartAdmissionReady { .. }
+        ) && (self.shutting_down
+            || self.should_quit.load(Ordering::Acquire)
+            || self.app.state.should_quit
+            || self.handoff_in_progress)
+        {
+            // Retire pending dispatch, not its durable replay fence. Restart
+            // lookup retains unknown intent and cannot resume this continuation.
+            return false;
+        }
         let focus_response = match &mut ev {
             AppEvent::WorktreeAddFinished(result) => result
                 .api_request
